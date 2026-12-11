@@ -1,0 +1,20 @@
+﻿# Build output
+/build/
+/app/build/
+*/build/
+
+# Gradle & Kotlin cache
+.gradle/
+.kotlin/
+
+# Local config (path SDK, signing key, dsb â€” JANGAN diupload)
+local.properties
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+.DS_Store
+
+# Keystore (kalau ada signing key produksi, JANGAN pernah commit)
+*.jks
+*.keystore
