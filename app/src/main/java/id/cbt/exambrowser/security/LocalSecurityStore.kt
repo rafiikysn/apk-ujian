@@ -53,10 +53,15 @@ class LocalSecurityStore(context: Context) {
             prefs.edit().putLong(KEY_SESSION_ID, value).apply()
         }
 
-    var exitPin: String
-        get() = prefs.getString(KEY_EXIT_PIN, "123456") ?: "123456"
+    /**
+     * Token sesi perangkat dari server. WAJIB dikirim di header `x-session-token` pada
+     * heartbeat/status; tanpa ini server membalas 403, sehingga pelanggaran tidak pernah
+     * tercatat dan tombol "Buka Kunci" di dashboard tidak bisa dibaca aplikasi.
+     */
+    var sessionToken: String
+        get() = prefs.getString(KEY_SESSION_TOKEN, "") ?: ""
         set(value) {
-            prefs.edit().putString(KEY_EXIT_PIN, value).apply()
+            prefs.edit().putString(KEY_SESSION_TOKEN, value).apply()
         }
 
     var lockOnScreenOff: Boolean
@@ -77,11 +82,11 @@ class LocalSecurityStore(context: Context) {
             prefs.edit().putString(KEY_LOCK_REASON, value).apply()
         }
 
-    fun startExamSession(sessionId: Long, exitPin: String, lockOnScreenOff: Boolean) {
+    fun startExamSession(sessionId: Long, sessionToken: String, lockOnScreenOff: Boolean) {
         prefs.edit()
             .putBoolean(KEY_EXAM_ACTIVE, true)
             .putLong(KEY_SESSION_ID, sessionId)
-            .putString(KEY_EXIT_PIN, exitPin)
+            .putString(KEY_SESSION_TOKEN, sessionToken)
             .putBoolean(KEY_LOCK_ON_SCREEN_OFF, lockOnScreenOff)
             .putBoolean(KEY_VIOLATION_LOCKED, false)
             .putString(KEY_LOCK_REASON, "")
@@ -99,6 +104,7 @@ class LocalSecurityStore(context: Context) {
         prefs.edit()
             .putBoolean(KEY_EXAM_ACTIVE, false)
             .putLong(KEY_SESSION_ID, 0L)
+            .putString(KEY_SESSION_TOKEN, "")
             .putBoolean(KEY_VIOLATION_LOCKED, false)
             .putString(KEY_LOCK_REASON, "")
             .apply()
@@ -118,7 +124,7 @@ class LocalSecurityStore(context: Context) {
         private const val KEY_DEVICE_ID = "device_id"
         private const val KEY_EXAM_ACTIVE = "exam_active"
         private const val KEY_SESSION_ID = "session_id"
-        private const val KEY_EXIT_PIN = "exit_pin"
+        private const val KEY_SESSION_TOKEN = "session_token"
         private const val KEY_LOCK_ON_SCREEN_OFF = "lock_on_screen_off"
         private const val KEY_VIOLATION_LOCKED = "violation_locked"
         private const val KEY_LOCK_REASON = "lock_reason"

@@ -18,7 +18,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import id.cbt.exambrowser.security.ExitPinCheck
 import id.cbt.exambrowser.security.LocalSecurityStore
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -117,6 +119,14 @@ class LockedOverlayActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Cek apakah guru sudah membuka kunci di dashboard.
+     *
+     * Sengaja memakai `GET /api/student/exams`, BUKAN `/sessions/{id}/status`: route status
+     * mewajibkan `x-session-token`, sedangkan tombol "Buka Kunci" di dashboard SENGAJA
+     * merotasi token sesi (device_id dikosongkan). Kalau memakai route status, aplikasi
+     * selalu mendapat 403 setelah guru membuka kunci dan siswa tidak pernah bisa kembali.
+     */
     private fun checkServerUnlockStatus() {
         val sessionId = store.activeSessionId
         if (sessionId <= 0L) {
@@ -126,7 +136,7 @@ class LockedOverlayActivity : AppCompatActivity() {
 
         thread {
             try {
-                val path = "/api/student/sessions/$sessionId/status"
+                val path = "/api/student/exams"
                 val conn = (URL("${store.serverUrl}$path").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 4000
@@ -143,17 +153,37 @@ class LockedOverlayActivity : AppCompatActivity() {
                 conn.disconnect()
 
                 if (code == 200) {
-                    val json = JSONObject(body)
-                    val status = json.optString("status", "LOCKED")
+                    // Balasan aslinya `{ exams: [...], serverTime }`.
+                    val exams = JSONObject(body).optJSONArray("exams") ?: JSONArray()
+                    var status: String? = null
+                    for (i in 0 until exams.length()) {
+                        val session = exams.optJSONObject(i)?.optJSONObject("session") ?: continue
+                        if (session.optLong("id") == sessionId) {
+                            status = session.optString("status", "")
+                            break
+                        }
+                    }
                     runOnUiThread {
-                        if (status != "LOCKED") {
-                            store.clearExamSession()
-                            val intent = Intent(this, ExamActivity::class.java)
-                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                            startActivity(intent)
-                            finish()
-                        } else {
-                            Toast.makeText(this, "Masih terkunci di server.", Toast.LENGTH_SHORT).show()
+                        when {
+                            status == null -> Toast.makeText(
+                                this,
+                                "Sesi ini sudah tidak ada di server. Minta guru menyiapkan ulang.",
+                                Toast.LENGTH_LONG
+                            ).show()
+
+                            status == "LOCKED" -> Toast.makeText(
+                                this,
+                                "Masih terkunci di server.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+
+                            else -> {
+                                store.clearExamSession()
+                                val intent = Intent(this, ExamActivity::class.java)
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                                startActivity(intent)
+                                finish()
+                            }
                         }
                     }
                 } else {
@@ -178,14 +208,26 @@ class LockedOverlayActivity : AppCompatActivity() {
             .setTitle("Buka Kunci Darurat")
             .setView(pinInput)
             .setPositiveButton("Buka") { _, _ ->
-                if (pinInput.text.toString().trim() == store.exitPin) {
-                    store.clearExamSession()
-                    val intent = Intent(this, ExamActivity::class.java)
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                    startActivity(intent)
-                    finish()
-                } else {
-                    Toast.makeText(this, "PIN Pengawas salah.", Toast.LENGTH_SHORT).show()
+                val pin = pinInput.text.toString().trim()
+                val sessionId = store.activeSessionId
+                if (pin.isEmpty()) {
+                    Toast.makeText(this, "PIN belum diisi.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                // PIN ada di server (exams.exit_pin), jadi selalu diverifikasi ke server.
+                thread {
+                    val result = ExitPinCheck.verify(store, sessionId, pin)
+                    runOnUiThread {
+                        if (result.ok) {
+                            store.clearExamSession()
+                            val intent = Intent(this, ExamActivity::class.java)
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                            startActivity(intent)
+                            finish()
+                        } else {
+                            Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
             }
             .setNegativeButton("Batal", null)

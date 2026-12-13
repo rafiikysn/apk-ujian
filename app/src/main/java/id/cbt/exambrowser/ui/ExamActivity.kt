@@ -41,6 +41,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import id.cbt.exambrowser.security.ExitPinCheck
 import id.cbt.exambrowser.security.LocalSecurityStore
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -485,6 +486,7 @@ class ExamActivity : AppCompatActivity() {
                         setRequestProperty("x-app-timestamp", ts)
                         setRequestProperty("x-device-id", store.deviceId)
                         setRequestProperty("x-app-signature", store.computeHmacSignature("POST", path, ts))
+                        setRequestProperty("x-session-token", store.sessionToken)
                         val cookie = CookieManager.getInstance().getCookie(store.serverUrl)
                         if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
                     }
@@ -533,20 +535,32 @@ class ExamActivity : AppCompatActivity() {
 
         AlertDialog.Builder(this)
             .setTitle("Keluar Darurat")
-            .setMessage("Ujian masih berlangsung. Masukkan PIN Pengawas untuk membuka kunci aplikasi.")
+            .setMessage("Ujian masih berlangsung. Masukkan PIN Pengawas (dibuat di dashboard ujian, dicek ke server).")
             .setView(pinInput)
             .setCancelable(false)
             .setPositiveButton("Buka Kunci") { _, _ ->
                 internalDialogOpen = false
-                if (pinInput.text.toString().trim() == store.exitPin) {
-                    store.clearExamSession()
-                    try {
-                        stopLockTask()
-                    } catch (_: Exception) {
+                val pin = pinInput.text.toString().trim()
+                val sessionId = store.activeSessionId
+                if (pin.isEmpty()) {
+                    Toast.makeText(this, "PIN belum diisi.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                // PIN diverifikasi server (exams.exit_pin) — tidak ada PIN yang disimpan di HP.
+                thread {
+                    val result = ExitPinCheck.verify(store, sessionId, pin)
+                    runOnUiThread {
+                        if (result.ok) {
+                            store.clearExamSession()
+                            try {
+                                stopLockTask()
+                            } catch (_: Exception) {
+                            }
+                            finish()
+                        } else {
+                            Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                        }
                     }
-                    finish()
-                } else {
-                    Toast.makeText(this, "PIN Pengawas salah.", Toast.LENGTH_SHORT).show()
                 }
             }
             .setNegativeButton("Batal") { _, _ ->
@@ -621,8 +635,12 @@ class ExamActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun onExamStarted(sessionId: Long, exitPin: String, lockOnScreenOff: Boolean) {
-            store.startExamSession(sessionId, exitPin, lockOnScreenOff)
+        // Jumlah & tipe parameter HARUS sama persis dengan pemanggil JS
+        // (web/src: ExamBridge.onExamStarted(sessionId, sessionToken, lockOnScreenOff)). Kalau beda,
+        // WebView melempar "Method not found" dan ujian tidak pernah terbuka.
+        // PIN keluar tidak lagi dikirim server (B20), jadi pakai PIN lokal yang tersimpan.
+        fun onExamStarted(sessionId: Long, sessionToken: String, lockOnScreenOff: Boolean) {
+            store.startExamSession(sessionId, sessionToken, lockOnScreenOff)
             runOnUiThread {
                 clearSystemClipboard()
                 serverConfigBtn.visibility = View.GONE
